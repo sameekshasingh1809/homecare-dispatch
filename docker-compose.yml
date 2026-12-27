@@ -1,0 +1,10 @@
+services:
+  db:
+    image: postgres:17
+    environment: { POSTGRES_PASSWORD: postgres, POSTGRES_DB: homecare }
+    healthcheck: { test: ["CMD","pg_isready","-h","localhost","-U","postgres"], interval: 3s, retries: 20 }
+  web:
+    build: .
+    ports: ["3000:3000"]
+    environment: { DATABASE_URL: "postgres://postgres:postgres@db:5432/homecare", TOMTOM_API_KEY: "${TOMTOM_API_KEY:-}" }
+    depends_on: { db: { condition: service_healthy } }

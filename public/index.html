@@ -1,0 +1,114 @@
+<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>HomeCare Dispatch</title>
+<link href="https://fonts.googleapis.com/css2?family=Figtree:wght@400;600;700&display=swap" rel="stylesheet">
+<style>
+:root{--bg:#f2f7f6;--card:#fff;--ink:#14322f;--soft:#5a7571;--line:#d3e3e0;--main:#0b6e69;--head:#0a4744;color-scheme:light}
+@media(prefers-color-scheme:dark){:root{--bg:#0d1a19;--card:#152624;--ink:#e5f2f0;--soft:#9ab8b4;--line:#2b4542;--main:#218a82;--head:#0a3b38;color-scheme:dark}}
+*{box-sizing:border-box}body{margin:0;font:16px/1.5 Figtree,system-ui,sans-serif;background:var(--bg);color:var(--ink)}
+header{background:var(--head);color:#fff;padding:18px max(16px,calc(50% - 450px));display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap}
+h1{font-size:1.4rem;margin:0}h2{font-size:1.15rem;margin:24px 0 8px}main{max-width:932px;margin:auto;padding:16px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:16px;margin:10px 0}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:12px}
+label{font-size:.9rem;color:var(--soft)}input:not([type=checkbox]),select{display:block;width:100%;font:inherit;padding:10px;border:1px solid var(--line);border-radius:8px;background:var(--card);color:var(--ink)}
+button{font:600 .95rem Figtree,system-ui,sans-serif;background:var(--main);color:#fff;border:0;border-radius:8px;padding:10px 16px;margin:8px 8px 0 0;cursor:pointer}
+button.quiet{background:transparent;color:inherit;border:1px solid currentColor}
+.card a,summary{color:inherit;font-weight:600;cursor:pointer}
+.steps{display:flex;gap:4px;margin:12px 0 4px}.steps span{flex:1;border-top:5px solid var(--line);font-size:.75rem;color:var(--soft);padding-top:4px}
+.steps span.done{border-color:var(--main);color:var(--ink);font-weight:600}
+.num{font-size:1.8rem;font-weight:700}.bar{height:8px;background:var(--main);border-radius:4px}
+#msg:not(:empty){background:var(--card);border-left:5px solid var(--main);padding:12px;border-radius:6px}
+</style>
+<header><h1>HomeCare Dispatch</h1><div id="user">Home nursing in Gurugram</div></header>
+<main><p id="msg" role="status"></p><div id="app"></div></main>
+<script>
+const $=s=>document.querySelector(s), app=$('#app');
+const esc=s=>String(s??'').replace(/[&<>"]/g,c=>'&#'+c.charCodeAt(0)+';');
+const STEPS=['ASSIGNED','ON_THE_WAY','ARRIVED','COMPLETED','PAID'], nice=s=>s[0]+s.slice(1).toLowerCase().replaceAll('_',' ');
+let me, live;
+const drafts={}, stars=n=>'★'.repeat(n)+'☆'.repeat(5-n);
+async function api(url,body,method=body?'POST':'GET'){
+  const r=await fetch('/api/'+url,{method,headers:{'Content-Type':'application/json'},body:body&&JSON.stringify(body)});
+  const d=await r.json(); if(!r.ok) throw Error(d.error); return d;
+}
+const say=t=>$('#msg').textContent=t, run=async fn=>{try{say('');await fn()}catch(e){say(e.message)}};
+const val=id=>$('#'+id).value, options=a=>a.map(x=>`<option>${x}</option>`).join('');
+function loginView(){
+  $('#user').textContent='Home nursing in Gurugram'; say('');
+  app.innerHTML=`<div class="card" style="max-width:400px;margin:32px auto"><h2 style="margin-top:0">Who are you?</h2>
+  ${[['patient','I am a patient'],['nurse','I am a nurse'],['admin','Admin']].map(([r,t])=>`<button style="display:block;width:100%" ${r==='admin'?'class="quiet"':''} data-role="${r}">${t}</button>`).join('')}</div>`;
+  document.querySelectorAll('[data-role]').forEach(b=>b.onclick=()=>formView(b.dataset.role));
+}
+function formView(role){
+  const patient=role==='patient';
+  say('');
+  app.innerHTML=`<div class="card" style="max-width:400px;margin:32px auto"><h2 style="margin-top:0">${nice(role)} ${patient?'log in or sign up':'log in'}</h2>
+  ${patient?'<label>Name (only for a new account)<input id="name"></label>':''}<label>10-digit phone<input id="phone" inputmode="numeric"></label>
+  <label>Password<input id="password" type="password"></label><button id="in">Log in</button>${patient?'<button id="up">Create account</button>':''}<button class="quiet" id="back">Back</button></div>`;
+  const go=path=>run(async()=>{
+    await api(path,{name:patient?val('name'):undefined,phone:val('phone'),password:val('password')});
+    const user=await api('me');
+    if(user.role!==role){await api('logout',{});throw Error(`That is not a ${role} account. Go back and choose ${user.role}.`)}
+    await start();
+  });
+  $('#in').onclick=()=>go('login'); if(patient) $('#up').onclick=()=>go('register'); $('#back').onclick=loginView;
+}
+async function start(){
+  try{me=await api('me')}catch{return loginView()}
+  const opts=await api('options');
+  $('#user').innerHTML=`${esc(me.name)}, ${me.role} <button class="quiet" id="out">Log out</button>`;
+  app.innerHTML=(me.role==='patient'?`<h2>Book a nurse</h2><div class="card"><div class="grid">
+    <label>Service<select id="service">${options(opts.services)}</select></label><label>Locality<select id="area">${options(opts.areas)}</select></label>
+    <label>Time (blank means now)<input id="when" type="datetime-local"></label></div>
+    <label><input id="female" type="checkbox"> Female nurse only</label><br><button id="book">Book visit</button></div>`:'')
+    +(me.role==='admin'?`<div id="stats"></div><h2>Nurses</h2><div id="team" class="grid"></div><details class="card"><summary>Add a nurse</summary><div class="grid">
+    <label>Name<input id="nname"></label><label>10-digit phone<input id="nphone"></label><label>Password<input id="npass" type="password"></label>
+    <label>Gender<select id="ngender"><option value="F">Female</option><option value="M">Male</option></select></label>
+    <label>Base locality<select id="narea">${options(opts.areas)}</select></label></div>
+    <p>${opts.services.map(s=>`<label><input type="checkbox" name="skill" value="${s}"> ${s}</label> `).join('')}</p><button id="add">Add nurse</button></details>`:'')
+    +(me.role==='nurse'?'<div id="mine" class="grid"></div>':'')+`<h2>Visits</h2><div id="list"></div>`;
+  if($('#add')) $('#add').onclick=()=>run(async()=>{
+    await api('nurses',{name:val('nname'),phone:val('nphone'),password:val('npass'),gender:val('ngender'),locality:val('narea'),
+      skills:[...document.querySelectorAll('[name=skill]:checked')].map(x=>x.value)});
+    ['nname','nphone','npass'].forEach(i=>$('#'+i).value=''); await load(); say('Nurse added');
+  });
+  $('#out').onclick=()=>run(async()=>{await api('logout',{});live.close();loginView()});
+  if($('#book')) $('#book').onclick=()=>run(async()=>{
+    const v=await api('visits',{service:val('service'),locality:val('area'),femaleOnly:$('#female').checked,
+      startsAt:val('when')?new Date(val('when')).toISOString():null});
+    await load(); say(`Booked. Estimated travel time: ${v.eta_min} min.`+(v.eta_min>30?' This is longer than our 30-minute target. You can cancel below.':''));
+  });
+  live?.close(); live=new EventSource('/api/events'); live.onmessage=()=>load().catch(e=>say(e.message)); await load();
+}
+async function load(){
+  const visits=await api('visits');
+  const active=v=>['ASSIGNED','ON_THE_WAY','ARRIVED'].includes(v.status);
+  if(me.role==='nurse'){
+    const pending=v=>active(v)||v.status==='COMPLETED';
+    visits.sort((a,b)=>pending(b)-pending(a)||(pending(a)?1:-1)*(new Date(a.starts_at)-new Date(b.starts_at)));
+    const rated=visits.filter(v=>v.rating), box=(t,n)=>`<div class="card"><div class="num">${n}</div>${t}</div>`;
+    $('#mine').innerHTML=box('Upcoming',visits.filter(active).length)+box('Completed',visits.filter(v=>['COMPLETED','PAID'].includes(v.status)).length)
+      +box('My rating',rated.length?(rated.reduce((t,v)=>t+v.rating,0)/rated.length).toFixed(1):'-');
+  }
+  $('#list').innerHTML=visits.map(v=>{const at=STEPS.indexOf(v.status);return `<article class="card"><b>${esc(v.service)}, ${esc(v.locality)}</b><br>
+  <label>${new Date(v.starts_at).toLocaleString()}. Patient ${esc(v.patient)}, nurse ${esc(v.nurse)}, ${v.eta_min} min travel</label>
+  ${me.role!=='patient'&&active(v)?`<p><a href="tel:${esc(v.patient_phone)}">Call patient</a> | <a target="_blank" rel="noopener" href="https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(v.locality+', Gurugram')}">Directions</a></p>`:''}
+  ${v.status==='COMPLETED'?'<p><b>Payment pending</b></p>':''}
+  ${at<0?'<p>Cancelled</p>':`<div class="steps">${STEPS.map((s,i)=>`<span class="${i<=at?'done':''}">${nice(s)}</span>`).join('')}</div>`}
+  ${v.next.map(s=>`<button data-id="${v.id}" data-s="${s}" ${s==='CANCELLED'?'class="quiet"':''}>${s==='CANCELLED'?'Cancel visit':s==='PAID'?'Payment received':'Mark '+nice(s).toLowerCase()}</button>`).join('')}
+  ${v.rating?`<p>${stars(v.rating)} ${esc(v.rating_comment)}</p>`:me.role==='patient'&&at>=3?`<label>Comment (optional)<input data-note="${v.id}" maxlength="300" value="${esc(drafts[v.id])}"></label><p>Tap a star to submit</p>`
+  +[1,2,3,4,5].map(n=>`<button class="quiet" aria-label="${n} stars" data-rate="${n}" data-visit="${v.id}">${n} ★</button>`).join(''):''}</article>`}).join('')||'<div class="card">No visits yet.</div>';
+  document.querySelectorAll('[data-s]').forEach(b=>b.onclick=()=>run(async()=>{await api('visits/'+b.dataset.id,{status:b.dataset.s},'PATCH');await load()}));
+  document.querySelectorAll('[data-note]').forEach(i=>i.oninput=()=>drafts[i.dataset.note]=i.value);
+  document.querySelectorAll('[data-rate]').forEach(b=>b.onclick=()=>run(async()=>{await api(`visits/${b.dataset.visit}/rating`,{rating:+b.dataset.rate,comment:drafts[b.dataset.visit]});await load()}));
+  if(me.role!=='admin') return;
+  const {summary:s,areas,hours}=await api('stats');
+  const tile=(t,n)=>`<div class="card"><div class="num">${n}</div>${t}</div>`;
+  const chart=(title,rows)=>`<div class="card"><b>${title}</b>`+rows.map(r=>`<div>${esc(r.label)}: ${r.n}<div class="bar" style="width:${100*r.n/Math.max(...rows.map(x=>x.n))}%"></div></div>`).join('')+'</div>';
+  const team=await api('nurses');
+  $('#team').innerHTML=team.map(n=>`<div class="card"><b>${esc(n.name)}</b><br>${esc(n.locality)}, ${esc(n.phone)}<br><label>${n.skills.map(esc).join(', ')}</label><br>${n.active} active, rating ${n.rating??'-'}</div>`).join('');
+  $('#stats').innerHTML=`<h2>Operations</h2><div class="grid">${tile('Visits',s.total)}${tile('Average rating',s.rating??'-')}${tile('Cancelled',s.cancelled)}${tile('On time',(s.on_time??'-')+'%')}${tile('Average minutes late',s.avg_arrival??'-')}</div>
+  <button id="opt">Optimise next time slot</button><div class="grid">${chart('Demand by locality',areas)}${chart('Demand by hour',hours)}</div>`;
+  $('#opt').onclick=()=>run(async()=>{const r=await api('optimise',{});await load();say(r.message)});
+}
+run(start);
+</script></html>
